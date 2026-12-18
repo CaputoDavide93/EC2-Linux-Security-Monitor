@@ -20,7 +20,8 @@ CI ([lint.yml](.github/workflows/lint.yml)) runs these on every push to `main` a
 locally first. They're the whole gate:
 
 ```bash
-make check    # runs everything below plus the diagram check
+make check    # runs everything below, the tests and the diagram check
+bash tests/test-monitor.sh   # scan excludes and update status; no root, no ClamAV
 shellcheck --severity=warning security-monitor.sh security-manager.sh
 bash -n security-monitor.sh && bash -n security-manager.sh
 bash -n security-monitor.conf && ( set -eu; . ./security-monitor.conf )
@@ -32,7 +33,7 @@ If you changed a schedule default, validate it:
 systemd-analyze calendar "*-*-* 02:00:00"
 ```
 
-There is **no automated test suite**, so exercising your change on a real host matters.
+The tests cover only the scan excludes and the update status, so exercising your change on a real host still matters.
 Ubuntu and Amazon Linux 2023 are the two supported targets; say in the PR which you tested
 on. A cheap way to test a scan end to end without real malware is the EICAR test file:
 
