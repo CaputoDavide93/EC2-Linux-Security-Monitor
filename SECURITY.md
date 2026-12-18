@@ -23,7 +23,8 @@ Read this before installing. `security-manager install` is not a read-only opera
 | **Applies package updates** without confirmation | `apt-get upgrade` / `dnf upgrade` during every scan |
 | Enables unattended security updates | `unattended-upgrades` / `dnf-automatic.timer` |
 | **Moves files** flagged by ClamAV out of their original location | `$QUARANTINE_DIR` |
-| Overwrites ClamAV and auto-update configuration | `/etc/clamav/`, `/etc/clamd.d/scan.conf`, `/etc/freshclam.conf`, `/etc/apt/apt.conf.d/50unattended-upgrades`, `/etc/dnf/automatic.conf` |
+| Rewrites ClamAV and auto-update configuration; the first time, the original is copied to `<file>.orig` | `/etc/clamav/freshclam.conf`, `/etc/freshclam.conf`, `/etc/apt/apt.conf.d/50unattended-upgrades`, `/etc/dnf/automatic.conf` |
+| Stops and disables the ClamAV daemon, which scans do not use | `clamav-daemon` / `clamd@scan` |
 | Installs shell functions for all users | `/etc/profile.d/security-monitor.sh` and each `~/.bashrc` |
 | Executes an operator-supplied command | `ALERT_COMMAND`, when a scan finds something |
 

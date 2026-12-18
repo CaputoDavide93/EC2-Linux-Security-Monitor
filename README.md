@@ -107,6 +107,7 @@ Both read the same config file, so a schedule or path is stated in exactly one p
 | Bash 4.0+ | Both scripts are plain Bash |
 | Root access | `install`, `uninstall`, `health`, and `scan` need root. `status` does **not** |
 | Internet access | To download ClamAV packages and virus definitions |
+| Memory | Plan for at least 2 GB of RAM. `clamscan` loads the whole signature database into memory on every scan, which is more than a 1 GB instance has free. On a small host use `quick` scans and add swap |
 
 `install` refuses anything other than Ubuntu, Debian and Amazon Linux with `Unsupported operating system`.
 
@@ -155,6 +156,7 @@ reports.
 | `SCAN_MODE` | Mode the scheduled scan uses: `quick` or `full` | `full` |
 | `QUICK_SCAN_PATHS` | Paths for a quick scan | `/home /root` |
 | `FULL_SCAN_PATHS` | Paths for a full scan | `/home /root /opt /tmp /var /usr/local` |
+| `SCAN_EXCLUDE_DIRS` | Extra directories to skip, as anchored regexes | *(empty)* |
 | `DB_MAX_AGE_DAYS` | Definitions older than this are stale | `7` |
 | `SCAN_MAX_AGE_HOURS` | Scans older than this are overdue | `48` |
 | `LOG_RETENTION_DAYS` | Per-scan logs older than this are deleted after each scan | `30` |
@@ -224,8 +226,10 @@ Usage: security-monitor [scan [quick|full]|status|version]
 | `quick` (default) | `$QUICK_SCAN_PATHS` | max filesize 50M, scansize 100M, recursion 5 | 30 to 90 seconds |
 | `full` | `$FULL_SCAN_PATHS` | none | 10 to 30 minutes |
 
-Both modes exclude `/sys`, `/proc`, `/dev`, the quarantine directory, `.git`,
-`node_modules`, and `.cache`.
+Both modes exclude `/sys`, `/proc`, `/dev` and the quarantine directory, and nothing else
+unless you add it in `SCAN_EXCLUDE_DIRS`. Anything you add must be anchored to a whole path
+such as `^/home/[^/]+/\.cache(/|$)`: an unanchored pattern like `\.cache` would also skip
+`/tmp/.cache`, where malware can sit.
 
 The `status` dashboard reports scan status and freshness, a 5-point compliance score,
 pending and applied updates, ClamAV and timer state, and the signature database version,
@@ -245,10 +249,11 @@ Usage: security-manager [install|uninstall|health|version]
 Run without arguments for an interactive menu.
 ```
 
-`health` checks, and where it can repairs, the freshclam service, the ClamAV daemon,
-signature age (re-downloads past `DB_MAX_AGE_DAYS`), both systemd timers, and the installed
-scripts, config, and shell shortcuts. It exits after reporting how many checks needed
-attention.
+`health` checks, and where it can repairs, the freshclam service, signature age (re-downloads past `DB_MAX_AGE_DAYS`), both systemd timers, and the installed
+scripts, config, and shell shortcuts. It also reports whether the ClamAV daemon is running:
+scans use `clamscan`, so the installer stops and disables the daemon (a running one only
+holds a second copy of the signatures in RAM). It exits after reporting how many checks
+needed attention.
 
 `uninstall` removes the timers and units, the legacy cron file, both scripts, the logrotate
 config, shell shortcuts, config, data, and logs. Shortcut removal detects whether the
@@ -307,7 +312,9 @@ the unit files directly works too, but `install` will overwrite them.
 EC2-Linux-Security-Monitor/
 ├── .github/
 │   ├── dependabot.yml        # 🔄 monthly GitHub Actions updates
-│   └── workflows/lint.yml    # 🧪 shellcheck, bash -n, diagram check, OnCalendar validation
+│   └── workflows/lint.yml    # 🧪 shellcheck, bash -n, tests, diagram check, OnCalendar validation
+├── tests/
+│   └── test-monitor.sh       # 🧪 plain-bash tests: scan excludes, update status
 ├── docs/
 │   ├── assets/               # 🗺️ diagrams, screenshots, brand icon, social preview
 │   ├── README.md             # 📚 docs index
@@ -322,7 +329,7 @@ EC2-Linux-Security-Monitor/
 ├── security-monitor.sh       # 🛡️ scanning, quarantine, alerting, dashboard
 ├── security-manager.sh       # 🔧 install, uninstall, health check
 ├── security-monitor.conf     # ⚙️ default config, installed to /etc/security-monitor/
-├── Makefile                  # ✅ make check, diagram, icon-check, screenshots, social-preview
+├── Makefile                  # ✅ make check, test, diagram, icon-check, screenshots, social-preview
 ├── llms.txt                  # 🔎 one-page summary for AI search
 ├── AGENTS.md                 # 🤖 index for anyone changing the repo: checks, layout, rules
 ├── CONTRIBUTING.md           # 🤝 how to contribute and report systems
@@ -334,9 +341,11 @@ EC2-Linux-Security-Monitor/
 
 ## 🧪 Testing
 
-There is no automated test suite. CI ([lint.yml](.github/workflows/lint.yml)) lints both
-scripts, checks syntax, checks the diagrams are current, and validates the config and timer
-schedules on every push to `main` and every pull request. Run the same checks locally:
+`tests/test-monitor.sh` is a plain-bash test of the scan excludes and the update-status
+reporting; it needs no root and no ClamAV. CI ([lint.yml](.github/workflows/lint.yml)) lints
+both scripts and the test, checks syntax, runs the test, checks the diagrams are current, and
+validates the config and timer schedules on every push to `main` and every pull request.
+Nothing automated installs the scripts on a real host. Run the same checks locally:
 
 ```bash
 make check

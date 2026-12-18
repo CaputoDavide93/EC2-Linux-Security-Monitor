@@ -1,14 +1,17 @@
 # One entry point for the checks CI runs. `make check` before every push.
-.PHONY: check icon-check lint diagram screenshots social-preview
+.PHONY: check test icon-check lint diagram screenshots social-preview
 
-check: lint ## Everything CI checks, except the systemd calendar validation
+check: lint test ## Everything CI checks, except the systemd calendar validation
 	python3 tools/gen_diagram.py --check
 
 lint: ## bash -n, shellcheck, and the config file sources cleanly
 	bash -n security-monitor.sh
 	bash -n security-manager.sh
-	shellcheck --severity=warning security-monitor.sh security-manager.sh
+	shellcheck --severity=warning security-monitor.sh security-manager.sh tests/test-monitor.sh
 	bash -n security-monitor.conf && ( set -eu; . ./security-monitor.conf )
+
+test: ## Plain-bash tests for the scan excludes and the update status (no root needed)
+	bash tests/test-monitor.sh
 
 icon-check: ## Fail if the icon differs from what the vendored kit draws
 	sh tools/brand/check-icon.sh
