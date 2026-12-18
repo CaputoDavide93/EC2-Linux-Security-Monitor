@@ -22,8 +22,8 @@ Both timers use `Persistent=true`, so a run missed while the instance was stoppe
 ## One scan
 
 1. `freshclam` refreshes the signatures, with the freshclam service paused so it cannot hold the database lock.
-2. Pending package updates are applied with `apt` or `dnf`, and the script counts what was applied and what is still available.
-3. `clamscan` runs over the quick or full paths, skipping paths that do not exist and excluding `/sys`, `/proc`, `/dev`, the quarantine directory, `.git`, `node_modules` and `.cache`. With `QUARANTINE_ENABLED="yes"`, infected files are moved, never deleted.
+2. Pending package updates are applied with `apt` or `dnf`, and the script counts what was applied and what is still available. If the upgrade exits with an error, the scan says `Updates FAILED`, counts none as applied, writes `update_status: failed` to `status.json`, shows it on the dashboard and sends an alert.
+3. `clamscan` runs over the quick or full paths, skipping paths that do not exist and excluding `/sys`, `/proc`, `/dev`, the quarantine directory and anything you list in `SCAN_EXCLUDE_DIRS`. Hidden directories such as `.git` and `.cache` are scanned. `clamscan` loads the whole signature database on each run, so plan for at least 2 GB of RAM. With `QUARANTINE_ENABLED="yes"`, infected files are moved, never deleted.
 4. The exit code decides the result: 0 is `clean`, 1 is `attention`, 2 or higher is `error`.
 5. `status.json` is written before any alert is sent, so the dashboard is current even if the alert command fails.
 6. If files were infected, `ALERT_COMMAND` runs with the findings on stdin.
@@ -42,8 +42,8 @@ Both timers use `Persistent=true`, so a run missed while the instance was stoppe
 
 ## The health check
 
-`security-manager health` runs every `HEALTH_SCHEDULE` and repairs what it can: the freshclam service, the ClamAV daemon, signatures older than `DB_MAX_AGE_DAYS`, stopped timers, and missing scripts, config or shortcuts. It prints how many checks needed attention.
+`security-manager health` runs every `HEALTH_SCHEDULE` and repairs what it can: the freshclam service, signatures older than `DB_MAX_AGE_DAYS`, stopped timers, and missing scripts, config or shortcuts. It also reports whether the ClamAV daemon is running; the installer disables it because scans use `clamscan`. It prints how many checks needed attention.
 
 ## What it touches
 
-[SECURITY.md](../SECURITY.md) lists every file and setting the installer changes. In short: it runs as root, applies updates unattended, rewrites the ClamAV and automatic-update config, and moves infected files into a `0700` quarantine directory.
+[SECURITY.md](../SECURITY.md) lists every file and setting the installer changes. In short: it runs as root, applies updates unattended, rewrites the ClamAV and automatic-update config (keeping the original of each changed file once as `<file>.orig`), and moves infected files into a `0700` quarantine directory.

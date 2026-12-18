@@ -26,6 +26,7 @@ QUICK_SCAN_PATHS="/home /root"
 FULL_SCAN_PATHS="/home /root /opt /tmp /var /usr/local"
 DB_MAX_AGE_DAYS="7"
 SCAN_MAX_AGE_HOURS="48"
+SCAN_EXCLUDE_DIRS=""
 
 # shellcheck source=/dev/null
 [ -r "$CONFIG_FILE" ] && . "$CONFIG_FILE"
@@ -49,6 +50,8 @@ UPDATES_APPLIED=0
 UPDATES_AVAILABLE=0
 SCAN_LOG=""
 SCAN_RC=0
+UPDATES_FAILED=0
+declare -a SCAN_EXCLUDES=()
 
 # ============================================================================
 # HELPER FUNCTIONS
@@ -213,23 +216,53 @@ count_dnf_updates() {
     ' || true
 }
 
-# Sets UPDATES_APPLIED and UPDATES_AVAILABLE. Writes progress to the terminal;
-# results are returned via globals so the output is never swallowed by $(...).
+# Runs an upgrade command, shows the lines that match $1 (last $2 of them), and
+# returns the command's own exit status. The output goes through a variable so
+# a failing upgrade is never hidden by the grep/tail pipeline after it.
+run_upgrade() {
+    local pattern="$1" lines="$2" out rc=0
+    shift 2
+    out=$("$@" 2>&1) || rc=$?
+    printf '%s\n' "$out" | grep -E "$pattern" | tail -n "$lines" || true
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' "$out" | tail -n 5
+    fi
+    return "$rc"
+}
+
+# An upgrade that failed applied nothing we can vouch for: record it, say so,
+# and never print "Updates applied".
+mark_update_failure() {
+    UPDATES_FAILED=1
+    UPDATES_APPLIED=0
+    print_status "$RED" "✗" "Updates FAILED ($1 exited with an error); see the output above"
+    log_message "ERROR" "System update failed: $1"
+}
+
+# Sets UPDATES_APPLIED, UPDATES_AVAILABLE and UPDATES_FAILED. Writes progress to
+# the terminal; results are returned via globals so the output is never
+# swallowed by $(...).
 apply_system_updates() {
     UPDATES_APPLIED=0
     UPDATES_AVAILABLE=0
+    UPDATES_FAILED=0
 
     case "$OS" in
         ubuntu|debian)
-            apt-get update -qq 2>/dev/null || true
+            if ! apt-get update -qq 2>/dev/null; then
+                print_status "$YELLOW" "⚠" "Package index refresh failed; update counts may be stale"
+            fi
             UPDATES_APPLIED=$(validate_integer "$(count_apt_updates)")
 
             if [ "$UPDATES_APPLIED" -gt 0 ]; then
                 echo "  Found $UPDATES_APPLIED updates, applying..."
-                DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq 2>&1 \
-                    | grep -E "^(Setting up|Processing)" | tail -5 || true
-                DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq 2>/dev/null || true
-                print_status "$GREEN" "✓" "Updates applied"
+                if run_upgrade '^(Setting up|Processing)' 5 \
+                        env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq; then
+                    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq 2>/dev/null || true
+                    print_status "$GREEN" "✓" "Updates applied"
+                else
+                    mark_update_failure "apt-get upgrade"
+                fi
             else
                 print_status "$GREEN" "✓" "System up to date"
             fi
@@ -242,10 +275,12 @@ apply_system_updates() {
 
             if [ "$UPDATES_APPLIED" -gt 0 ]; then
                 echo "  Found $UPDATES_APPLIED updates, applying..."
-                dnf upgrade -y --refresh 2>&1 \
-                    | grep -E "^(Installing|Upgrading|Complete)" | tail -8 || true
-                dnf autoremove -y 2>/dev/null || true
-                print_status "$GREEN" "✓" "Updates applied"
+                if run_upgrade '^(Installing|Upgrading|Complete)' 8 dnf upgrade -y --refresh; then
+                    dnf autoremove -y 2>/dev/null || true
+                    print_status "$GREEN" "✓" "Updates applied"
+                else
+                    mark_update_failure "dnf upgrade"
+                fi
             else
                 print_status "$GREEN" "✓" "System up to date"
             fi
@@ -257,6 +292,23 @@ apply_system_updates() {
             print_status "$YELLOW" "⚠" "Unknown OS ($OS), skipping updates"
             ;;
     esac
+}
+
+# Builds SCAN_EXCLUDES, the --exclude-dir arguments for clamscan. Every pattern
+# is anchored to a whole path component, so a directory such as /tmp/.cache is
+# scanned. Only the pseudo-filesystems and the quarantine are skipped by
+# default; SCAN_EXCLUDE_DIRS adds your own anchored regexes.
+build_scan_excludes() {
+    local pattern
+    SCAN_EXCLUDES=(
+        "--exclude-dir=^/sys(/|\$)"
+        "--exclude-dir=^/proc(/|\$)"
+        "--exclude-dir=^/dev(/|\$)"
+        "--exclude-dir=^${QUARANTINE_DIR%/}(/|\$)"
+    )
+    for pattern in $SCAN_EXCLUDE_DIRS; do
+        SCAN_EXCLUDES+=("--exclude-dir=$pattern")
+    done
 }
 
 scan_for_malware() {
@@ -300,14 +352,9 @@ scan_for_malware() {
     # Capture clamscan's own status via ||, not "if ! ...", which would report
     # the exit code of the negation (always 0) instead of clamscan's.
     SCAN_RC=0
+    build_scan_excludes
     clamscan -r -i \
-        --exclude-dir="^/sys" \
-        --exclude-dir="^/proc" \
-        --exclude-dir="^/dev" \
-        --exclude-dir="^${QUARANTINE_DIR}" \
-        --exclude="\.git" \
-        --exclude="node_modules" \
-        --exclude="\.cache" \
+        "${SCAN_EXCLUDES[@]}" \
         ${scan_opts[@]+"${scan_opts[@]}"} \
         "${existing_paths[@]}" 2>&1 | tee "$SCAN_LOG" || SCAN_RC=$?
 
@@ -349,6 +396,7 @@ save_scan_results() {
             --argjson qtn "$quarantined" \
             --argjson upd "$UPDATES_AVAILABLE" \
             --argjson app "$UPDATES_APPLIED" \
+            --arg ust "$([ "$UPDATES_FAILED" -eq 1 ] && echo failed || echo ok)" \
             '{
                 last_scan: $ts,
                 scan_mode: $mode,
@@ -357,7 +405,8 @@ save_scan_results() {
                 scanned_files: $scn,
                 quarantined_files: $qtn,
                 updates_available: $upd,
-                updates_applied: $app
+                updates_applied: $app,
+                update_status: $ust
              }' > "$STATUS_FILE"
         # World-readable on purpose: it holds only counts and timestamps, and
         # `security-monitor status` is documented to work without sudo.
@@ -370,6 +419,11 @@ save_scan_results() {
     echo "  Infected:    $infected files"
     echo "  Quarantined: $quarantined files"
     echo "  Updates:     $UPDATES_APPLIED applied, $UPDATES_AVAILABLE still available"
+    if [ "$UPDATES_FAILED" -eq 1 ]; then
+        print_status "$RED" "✗" "System update FAILED during this scan"
+        send_alert "[security-monitor] system update failed on $(hostname)" \
+                   "The package upgrade exited with an error during the scan. Run it by hand and read the output."
+    fi
 
     if [ "$infected" -gt 0 ]; then
         print_status "$RED" "✗" "Infected files detected!"
@@ -401,7 +455,7 @@ show_status_dashboard() {
         return
     fi
 
-    local last status infected scanned quarantined updates applied
+    local last status infected scanned quarantined updates applied update_status
     last=$(jq -r '.last_scan // "Never"' "$STATUS_FILE")
     status=$(jq -r '.scan_status // "unknown"' "$STATUS_FILE")
     infected=$(validate_integer "$(jq -r '.infected_files // 0' "$STATUS_FILE")")
@@ -412,7 +466,8 @@ show_status_dashboard() {
 
     display_scan_card "$last" "$status" "$infected" "$scanned" "$quarantined"
     display_compliance_card "$infected" "$last"
-    display_updates_card "$updates" "$applied"
+    update_status=$(jq -r '.update_status // "ok"' "$STATUS_FILE")
+    display_updates_card "$updates" "$applied" "$update_status"
     display_services_card
     display_virus_db_card
     display_quick_actions
@@ -606,9 +661,13 @@ display_compliance_card() {
 }
 
 display_updates_card() {
-    local updates="$1" applied="$2"
+    local updates="$1" applied="$2" update_status="${3:-ok}"
 
     card_header "🔄" "SYSTEM UPDATES"
+
+    if [ "$update_status" = "failed" ]; then
+        echo -e "  ${WHITE}Last upgrade:${NC}   ${RED}✗ FAILED${NC} (run ${CYAN}sudo security-monitor scan${NC} and read the output)"
+    fi
 
     if [ "$updates" -eq 0 ]; then
         echo -e "  ${WHITE}Available:${NC}      ${GREEN}0 updates${NC} (system up to date)"
@@ -769,4 +828,7 @@ main() {
     esac
 }
 
-main "$@"
+# Run only when executed, so tests can source this file and call its functions.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
