@@ -31,7 +31,10 @@ jobs:
           done
 
       - name: ShellCheck
-        run: shellcheck --severity=warning security-monitor.sh security-manager.sh
+        run: shellcheck --severity=warning security-monitor.sh security-manager.sh tests/test-monitor.sh
+
+      - name: Tests
+        run: bash tests/test-monitor.sh
 
       - name: Validate config is sourceable
         run: bash -n security-monitor.conf && ( set -eu; . ./security-monitor.conf )

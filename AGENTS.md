@@ -4,9 +4,9 @@ Two root-run Bash scripts for Ubuntu, Debian and Amazon Linux 2023, installed on
 
 ## Check
 
-`make check` is the gate and the same thing CI runs: `bash -n`, `shellcheck --severity=warning`, the config sourcing cleanly, and `python3 tools/gen_diagram.py --check`. There is no test suite. The systemd `OnCalendar` validation runs only in CI. Run `make check` before and after every change; green stays green.
+`make check` is the gate and the same thing CI runs: `bash -n`, `shellcheck --severity=warning`, the config sourcing cleanly, `bash tests/test-monitor.sh` (scan excludes and update status, no root needed) and `python3 tools/gen_diagram.py --check`. The systemd `OnCalendar` validation runs only in CI. Run `make check` before and after every change; green stays green.
 
-Other targets: `make diagram` (redraw `docs/assets/*.svg`), `make icon-check`, `make screenshots` and `make social-preview` (need extra tools, not part of CI).
+Other targets: `make test` (only the tests), `make diagram` (redraw `docs/assets/*.svg`), `make icon-check`, `make screenshots` and `make social-preview` (need extra tools, not part of CI).
 
 ## Layout
 
@@ -15,6 +15,7 @@ Other targets: `make diagram` (redraw `docs/assets/*.svg`), `make icon-check`, `
 | `security-monitor.sh` | scan, quarantine, alerting, `status` dashboard |
 | `security-manager.sh` | install, uninstall, health check |
 | `security-monitor.conf` | default config, installed to `/etc/security-monitor/` |
+| `tests/test-monitor.sh` | plain-bash tests; sources `security-monitor.sh` and stubs `apt-get` and `dnf` |
 | `tools/` | diagram generator, vendored brand kit, screenshot tooling (none of it runs on a host) |
 | `docs/` | setup, how it works, FAQ, troubleshooting; index in `docs/README.md` |
 | `llms.txt` | one-page summary for search engines; keep it true |

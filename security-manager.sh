@@ -185,7 +185,7 @@ install_ubuntu_packages() {
     next_step "Installing ClamAV and dependencies"
     run_with_spinner "$log" env DEBIAN_FRONTEND=noninteractive \
         apt-get install -y -qq \
-        clamav clamav-daemon clamav-freshclam \
+        clamav clamav-freshclam \
         unattended-upgrades jq curl \
         || show_status "warning" "Package install reported errors"
 }
@@ -224,6 +224,7 @@ configure_clamav_ubuntu() {
     sleep 1
 
     if [ -f /etc/clamav/freshclam.conf ]; then
+        backup_once /etc/clamav/freshclam.conf
         sed -i 's/^Example/#Example/' /etc/clamav/freshclam.conf
     fi
 
@@ -231,9 +232,7 @@ configure_clamav_ubuntu() {
     freshclam 2>&1 | tail -5 || show_status "warning" "Freshclam in cooldown (will retry automatically)"
 
     systemctl enable --now clamav-freshclam 2>/dev/null || true
-    systemctl enable --now clamav-daemon 2>/dev/null || true
-
-    verify_clamd_started
+    disable_clamd
 }
 
 configure_clamav_amazon() {
@@ -241,47 +240,39 @@ configure_clamav_amazon() {
     sleep 1
 
     if [ -f /etc/freshclam.conf ]; then
+        backup_once /etc/freshclam.conf
         sed -i 's/^Example/#Example/' /etc/freshclam.conf
         grep -q "^DatabaseDirectory" /etc/freshclam.conf || \
             echo "DatabaseDirectory /var/lib/clamav" >> /etc/freshclam.conf
     fi
 
-    mkdir -p /var/lib/clamav /var/run/clamd.scan
+    mkdir -p /var/lib/clamav
     chown -R clamupdate:clamupdate /var/lib/clamav 2>/dev/null || true
-
-    cat > /etc/tmpfiles.d/clamd.scan.conf <<'EOF'
-d /var/run/clamd.scan 0755 clamscan clamscan -
-EOF
-    systemd-tmpfiles --create 2>/dev/null || true
-
-    cat > /etc/clamd.d/scan.conf <<'EOF'
-LogSyslog yes
-PidFile /var/run/clamd.scan/clamd.pid
-DatabaseDirectory /var/lib/clamav
-LocalSocket /var/run/clamd.scan/clamd.sock
-User clamscan
-ScanMail yes
-ScanArchive yes
-EOF
 
     echo "  Downloading virus definitions..."
     freshclam 2>&1 | tail -5 || show_status "warning" "Freshclam will retry automatically"
 
     systemctl enable --now clamav-freshclam 2>/dev/null || true
-    systemctl enable --now clamd@scan 2>/dev/null || true
-
-    verify_clamd_started
+    disable_clamd
 }
 
-verify_clamd_started() {
+# The scan runs clamscan, which loads the signature database itself. A running
+# clamd would hold a second copy in RAM and nothing would use it, so it is
+# stopped and disabled (also on hosts where an earlier install enabled it).
+disable_clamd() {
     local unit
     unit=$(clamd_unit)
     [ -n "$unit" ] || return 0
+    systemctl disable --now "$unit" 2>/dev/null || true
+}
 
-    sleep 3
-    if ! systemctl is-active --quiet "$unit" 2>/dev/null; then
-        show_status "warning" "ClamAV daemon starting (may take 10-20 seconds)..."
-        systemctl restart "$unit" 2>/dev/null || true
+# Keep the file as it was before this tool first changed it. Later runs leave an
+# existing .orig alone, so it always holds the original.
+backup_once() {
+    local file="$1"
+    if [ -f "$file" ] && [ ! -e "$file.orig" ]; then
+        cp -p "$file" "$file.orig"
+        show_status "success" "Backed up $file to $file.orig"
     fi
 }
 
@@ -302,6 +293,7 @@ configure_auto_updates() {
 }
 
 configure_ubuntu_updates() {
+    backup_once /etc/apt/apt.conf.d/50unattended-upgrades
     cat > /etc/apt/apt.conf.d/50unattended-upgrades <<'EOF'
 Unattended-Upgrade::Allowed-Origins {
     "${distro_id}:${distro_codename}-security";
@@ -315,6 +307,7 @@ EOF
 }
 
 configure_amazon_updates() {
+    backup_once /etc/dnf/automatic.conf
     cat > /etc/dnf/automatic.conf <<'EOF'
 [commands]
 upgrade_type = security
@@ -606,10 +599,11 @@ check_clamd_service() {
     fi
 
     if systemctl is-active --quiet "$unit" 2>/dev/null; then
-        show_status "success" "ClamAV daemon running ($unit)"
+        # Scans use clamscan, so a running daemon only costs a second copy of
+        # the signatures in RAM. Not an error; install stops it.
+        show_status "warning" "ClamAV daemon running ($unit) but unused; stop it with: systemctl disable --now $unit"
     else
-        # clamscan works without the daemon, so this is not an error.
-        show_status "warning" "ClamAV daemon not running (on-demand mode)"
+        show_status "success" "ClamAV daemon not running (expected: scans use clamscan)"
     fi
     return 0
 }
