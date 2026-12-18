@@ -21,7 +21,7 @@ locally first. They're the whole gate:
 
 ```bash
 make check    # runs everything below, the tests and the diagram check
-bash tests/test-monitor.sh   # scan excludes and update status; no root, no ClamAV
+bash tests/test-monitor.sh   # excludes, update status, --dry-run, installer checks; no root, no ClamAV
 shellcheck --severity=warning security-monitor.sh security-manager.sh
 bash -n security-monitor.sh && bash -n security-manager.sh
 bash -n security-monitor.conf && ( set -eu; . ./security-monitor.conf )
@@ -33,7 +33,7 @@ If you changed a schedule default, validate it:
 systemd-analyze calendar "*-*-* 02:00:00"
 ```
 
-The tests cover only the scan excludes and the update status, so exercising your change on a real host still matters.
+The tests stub the package managers and ClamAV and do not start systemd, so exercising your change on a real host still matters.
 Ubuntu and Amazon Linux 2023 are the two supported targets; say in the PR which you tested
 on. A cheap way to test a scan end to end without real malware is the EICAR test file:
 

@@ -4,7 +4,7 @@
 
 Key facts:
 
-- Tested: the scan, EICAR test-file detection, quarantine, status.json and the status dashboard were run in an Ubuntu 24.04 container. The installer and systemd timers were not run there. Amazon Linux 2023 and real EC2 instances are unverified in the latest pass. RHEL, CentOS and Fedora are recognised by the scan code but refused by the installer.
+- Tested: the scan (including `scan --dry-run`, which changes nothing), EICAR test-file detection, quarantine, status.json and the status dashboard were run in Ubuntu 24.04 and 26.04 containers, and the installer's package names were checked against the Ubuntu 24.04, 26.04 and Amazon Linux 2023 repositories. The installer and systemd timers were not run there. Real EC2 instances are unverified. Amazon Linux 2 is refused. RHEL, CentOS and Fedora are recognised by the scan code but refused by the installer.
 - Install: clone the repository, `chmod +x security-monitor.sh security-manager.sh`, then `sudo ./security-manager.sh install`. Run `sudo security-monitor scan`, then `security-monitor status`.
 - Requirements: Linux with systemd, Bash 4.0 or newer, root access, outbound internet access for ClamAV packages and signatures, and at least 2 GB of RAM for `clamscan`.
 - Scanning: quick mode (30 to 90 seconds on small instances) covers /home and /root by default; full mode (10 to 30 minutes) covers /home /root /opt /tmp /var /usr/local. Paths are set in /etc/security-monitor/security-monitor.conf.

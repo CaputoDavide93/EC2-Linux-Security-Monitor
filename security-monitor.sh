@@ -28,6 +28,10 @@ DB_MAX_AGE_DAYS="7"
 SCAN_MAX_AGE_HOURS="48"
 SCAN_EXCLUDE_DIRS=""
 
+# Set by `scan --dry-run`: report only. No package upgrade, no quarantine move, no alert
+# and no status.json write.
+DRY_RUN=0
+
 # shellcheck source=/dev/null
 [ -r "$CONFIG_FILE" ] && . "$CONFIG_FILE"
 
@@ -170,7 +174,11 @@ run_security_scan() {
     echo -e "\n${YELLOW}[1/3] Updating virus definitions${NC}"
     update_virus_definitions
 
-    echo -e "\n${YELLOW}[2/3] Applying system updates${NC}"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo -e "\n${YELLOW}[2/3] Checking for system updates (dry run: not applying)${NC}"
+    else
+        echo -e "\n${YELLOW}[2/3] Applying system updates${NC}"
+    fi
     apply_system_updates
 
     echo -e "\n${YELLOW}[3/3] Scanning for malware${NC}"
@@ -252,6 +260,11 @@ apply_system_updates() {
             if ! apt-get update -qq 2>/dev/null; then
                 print_status "$YELLOW" "⚠" "Package index refresh failed; update counts may be stale"
             fi
+            if [ "$DRY_RUN" -eq 1 ]; then
+                UPDATES_AVAILABLE=$(validate_integer "$(count_apt_updates)")
+                echo "  Dry run: $UPDATES_AVAILABLE update(s) pending, none applied"
+                return 0
+            fi
             UPDATES_APPLIED=$(validate_integer "$(count_apt_updates)")
 
             if [ "$UPDATES_APPLIED" -gt 0 ]; then
@@ -271,6 +284,11 @@ apply_system_updates() {
             ;;
 
         amzn|rhel|centos|fedora)
+            if [ "$DRY_RUN" -eq 1 ]; then
+                UPDATES_AVAILABLE=$(validate_integer "$(count_dnf_updates)")
+                echo "  Dry run: $UPDATES_AVAILABLE update(s) pending, none applied"
+                return 0
+            fi
             UPDATES_APPLIED=$(validate_integer "$(count_dnf_updates)")
 
             if [ "$UPDATES_APPLIED" -gt 0 ]; then
@@ -339,7 +357,9 @@ scan_for_malware() {
         return 0
     fi
 
-    if [ "$QUARANTINE_ENABLED" = "yes" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  Dry run: infected files will be reported, not moved"
+    elif [ "$QUARANTINE_ENABLED" = "yes" ]; then
         mkdir -p "$QUARANTINE_DIR"
         chmod 700 "$QUARANTINE_DIR"
         scan_opts+=(--move="$QUARANTINE_DIR")
@@ -386,7 +406,9 @@ save_scan_results() {
         status="error"
     fi
 
-    if command -v jq &>/dev/null; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  Dry run: status.json not written, no alert sent"
+    elif command -v jq &>/dev/null; then
         jq -n \
             --arg ts "$timestamp" \
             --arg status "$status" \
@@ -419,6 +441,14 @@ save_scan_results() {
     echo "  Infected:    $infected files"
     echo "  Quarantined: $quarantined files"
     echo "  Updates:     $UPDATES_APPLIED applied, $UPDATES_AVAILABLE still available"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if [ "$infected" -gt 0 ]; then
+            print_status "$RED" "✗" "Infected files detected (dry run: left in place)"
+            grep -Ei "FOUND" "$SCAN_LOG" 2>/dev/null | head -50 || true
+        fi
+        return 0
+    fi
+
     if [ "$UPDATES_FAILED" -eq 1 ]; then
         print_status "$RED" "✗" "System update FAILED during this scan"
         send_alert "[security-monitor] system update failed on $(hostname)" \
@@ -796,21 +826,32 @@ display_quick_actions() {
 # ============================================================================
 
 usage() {
-    echo "Usage: security-monitor [scan [quick|full]|status|version]"
+    echo "Usage: security-monitor [scan [quick|full] [--dry-run]|status|version]"
     echo ""
     echo "Commands:"
     echo "  scan [quick|full]  - Run security scan (default: quick, needs root)"
+    echo "                       --dry-run: report only. Counts pending updates without"
+    echo "                       applying them, leaves infected files in place, sends no"
+    echo "                       alert and does not touch status.json"
     echo "  status             - Show dashboard (default)"
     echo "  version            - Print version"
 }
 
 main() {
     local command="${1:-status}"
-    local arg2="${2:-}"
 
     case "$command" in
         scan)
-            run_security_scan "${arg2:-quick}"
+            local scan_mode="quick" arg
+            shift
+            for arg in "$@"; do
+                case "$arg" in
+                    --dry-run) DRY_RUN=1 ;;
+                    -h|--help) usage; return 0 ;;
+                    *) scan_mode="$arg" ;;
+                esac
+            done
+            run_security_scan "$scan_mode"
             ;;
         status|"")
             show_status_dashboard

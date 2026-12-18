@@ -10,7 +10,7 @@ lint: ## bash -n, shellcheck, and the config file sources cleanly
 	shellcheck --severity=warning security-monitor.sh security-manager.sh tests/test-monitor.sh
 	bash -n security-monitor.conf && ( set -eu; . ./security-monitor.conf )
 
-test: ## Plain-bash tests for the scan excludes and the update status (no root needed)
+test: ## Plain-bash tests: scan excludes, update status, --dry-run, installer checks (no root needed)
 	bash tests/test-monitor.sh
 
 icon-check: ## Fail if the icon differs from what the vendored kit draws

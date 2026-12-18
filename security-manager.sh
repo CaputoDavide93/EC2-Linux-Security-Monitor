@@ -292,15 +292,41 @@ configure_auto_updates() {
     log_message "INFO" "Auto-updates configured"
 }
 
+# The security archive is named differently: Ubuntu publishes <codename>-security under
+# the Ubuntu origin, Debian publishes it as Debian-Security with its own label, so the
+# Ubuntu pattern matches nothing on Debian and no update would ever be applied there.
+unattended_origins() {
+    case "$OS" in
+        debian)
+            echo '    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";'
+            ;;
+        *)
+            echo '    "${distro_id}:${distro_codename}-security";'
+            echo '    "${distro_id}ESMApps:${distro_codename}-apps-security";'
+            echo '    "${distro_id}ESM:${distro_codename}-infra-security";'
+            ;;
+    esac
+}
+
 configure_ubuntu_updates() {
     backup_once /etc/apt/apt.conf.d/50unattended-upgrades
-    cat > /etc/apt/apt.conf.d/50unattended-upgrades <<'EOF'
-Unattended-Upgrade::Allowed-Origins {
-    "${distro_id}:${distro_codename}-security";
-};
+    {
+        echo 'Unattended-Upgrade::Allowed-Origins {'
+        unattended_origins
+        echo '};'
+        cat <<'EOF'
 Unattended-Upgrade::AutoFixInterruptedDpkg "true";
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 Unattended-Upgrade::Automatic-Reboot "false";
+EOF
+    } > /etc/apt/apt.conf.d/50unattended-upgrades
+
+    # What actually runs the upgrades is the daily apt timer, and it only does so when
+    # these two switches are on. Ubuntu cloud images ship them; Debian does not.
+    backup_once /etc/apt/apt.conf.d/20auto-upgrades
+    cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
 EOF
 
     systemctl enable --now unattended-upgrades 2>/dev/null || true
@@ -677,19 +703,31 @@ check_installed_scripts() {
 # INSTALLATION
 # ============================================================================
 
+# The installer targets Ubuntu, Debian and Amazon Linux 2023. Amazon Linux 2 uses yum and
+# is end of life, so it is refused rather than half-installed.
+assert_supported_os() {
+    case "$OS" in
+        ubuntu|debian) ;;
+        amzn)
+            if [ "${VER%%.*}" != "2023" ]; then
+                show_status "error" "Unsupported Amazon Linux version: $VER (only Amazon Linux 2023 is supported)"
+                return 1
+            fi
+            ;;
+        *)
+            show_status "error" "Unsupported operating system: $OS"
+            return 1
+            ;;
+    esac
+}
+
 do_install() {
     print_header "Installation" "v$VERSION"
     detect_os
     echo "Operating System: $OS $VER"
     echo ""
 
-    case "$OS" in
-        ubuntu|debian|amzn) ;;
-        *)
-            show_status "error" "Unsupported operating system: $OS"
-            exit 1
-            ;;
-    esac
+    assert_supported_os || exit 1
 
     if ! command -v systemctl &>/dev/null; then
         show_status "error" "systemd is required (systemctl not found)"
@@ -875,4 +913,7 @@ main() {
     esac
 }
 
-main "$@"
+# Run only when executed, so tests can source this file and call its functions.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

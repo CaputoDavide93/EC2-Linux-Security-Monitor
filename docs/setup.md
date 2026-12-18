@@ -4,7 +4,7 @@ This walks through a first install on one server, from a clean shell to a first 
 
 ## Before you start
 
-- A Linux server running systemd: Ubuntu, Debian or Amazon Linux 2023. The installer refuses anything else.
+- A Linux server running systemd: Ubuntu, Debian or Amazon Linux 2023. The installer refuses anything else, including Amazon Linux 2.
 - Root access (`sudo`).
 - Outbound internet access, to download ClamAV packages and virus definitions.
 - Bash 4.0 or newer, which every supported distribution ships.
@@ -39,6 +39,14 @@ source /etc/profile.d/security-monitor.sh
 New shells pick them up on their own. The shortcuts are `security-scan`, `security-status` and `security-health`.
 
 ## 4. Run the first scan
+
+To look first without changing anything, add `--dry-run`: it counts pending updates without applying them, leaves infected files in place, sends no alert and does not write `status.json`.
+
+```bash
+sudo security-monitor scan quick --dry-run
+```
+
+Then the real thing:
 
 ```bash
 sudo security-monitor scan

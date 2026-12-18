@@ -4,7 +4,7 @@ Two root-run Bash scripts for Ubuntu, Debian and Amazon Linux 2023, installed on
 
 ## Check
 
-`make check` is the gate and the same thing CI runs: `bash -n`, `shellcheck --severity=warning`, the config sourcing cleanly, `bash tests/test-monitor.sh` (scan excludes and update status, no root needed) and `python3 tools/gen_diagram.py --check`. The systemd `OnCalendar` validation runs only in CI. Run `make check` before and after every change; green stays green.
+`make check` is the gate and the same thing CI runs: `bash -n`, `shellcheck --severity=warning`, the config sourcing cleanly, `bash tests/test-monitor.sh` (scan excludes, update status, `--dry-run`, the installer's OS check and unattended-upgrades origins; no root needed) and `python3 tools/gen_diagram.py --check`. The systemd `OnCalendar` validation runs only in CI. Run `make check` before and after every change; green stays green.
 
 Other targets: `make test` (only the tests), `make diagram` (redraw `docs/assets/*.svg`), `make icon-check`, `make screenshots` and `make social-preview` (need extra tools, not part of CI).
 
