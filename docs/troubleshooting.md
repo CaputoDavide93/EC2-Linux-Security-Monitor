@@ -44,7 +44,7 @@ sudo security-manager health
 
 ## "Unsupported operating system"
 
-`install` supports Ubuntu, Debian and Amazon Linux 2023. On other distributions the package and service names differ, so it refuses instead of guessing.
+`install` supports Ubuntu, Debian and Amazon Linux 2023. Amazon Linux 2 is refused with `Unsupported Amazon Linux version`: it uses `yum` and is end of life. On other distributions the package and service names differ, so it refuses instead of guessing.
 
 ## A scan was skipped while the instance was off
 

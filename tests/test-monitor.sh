@@ -118,4 +118,102 @@ if echo "$out" | grep -q "Updates applied" && echo "$out" | grep -q "FAILED=0 AP
     pass "amzn: successful upgrade is reported as applied"
 else fail "amzn: successful upgrade is reported as applied"; echo "$out"; fi
 
+# --- dry run ------------------------------------------------------------------
+# `scan --dry-run` must change nothing: no upgrade, no quarantine move, no status.json,
+# no alert. Each check also runs the same code with the dry run off, so a stub that
+# silently stopped recording could not make it pass.
+make_stubs 0 0
+for os in ubuntu amzn; do
+    out=$(
+        load_monitor
+        PATH="$WORK/bin:$PATH"
+        # shellcheck disable=SC2034  # read by apply_system_updates
+        OS="$os"
+        DRY_RUN=1
+        apply_system_updates > "$WORK/dry.out" 2>&1
+        cat "$WORK/dry.out"
+        echo "FAILED=$UPDATES_FAILED APPLIED=$UPDATES_APPLIED AVAILABLE=$UPDATES_AVAILABLE"
+    )
+    if echo "$out" | grep -q "Updates applied\|Setting up\|Upgrading"; then fail "$os: dry run must not upgrade"; echo "$out"
+    elif echo "$out" | grep -q "none applied" && echo "$out" | grep -q "FAILED=0 APPLIED=0 AVAILABLE=1"; then
+        pass "$os: dry run counts pending updates and applies none"
+    else fail "$os: dry run counts pending updates"; echo "$out"; fi
+done
+
+cat > "$WORK/bin/clamscan" <<STUB
+#!/bin/sh
+echo "\$*" > "$WORK/clamscan.args"
+echo "Infected files: 0"
+exit 0
+STUB
+chmod +x "$WORK/bin/clamscan"
+for dry in 1 0; do
+    rm -f "$WORK/clamscan.args"
+    (
+        load_monitor
+        PATH="$WORK/bin:$PATH"
+        # shellcheck disable=SC2034  # read by scan_for_malware
+        DRY_RUN=$dry QUARANTINE_ENABLED=yes QUARANTINE_DIR="$WORK/q" LOG_DIR="$WORK" QUICK_SCAN_PATHS="$WORK"
+        scan_for_malware quick > /dev/null 2>&1
+    )
+    if [ "$dry" -eq 1 ]; then
+        if [ -f "$WORK/clamscan.args" ] && ! grep -q -- "--move" "$WORK/clamscan.args" && [ ! -d "$WORK/q" ]; then
+            pass "dry run scans without --move and creates no quarantine directory"
+        else fail "dry run scans without --move"; cat "$WORK/clamscan.args" 2>/dev/null; fi
+    else
+        if grep -q -- "--move=$WORK/q" "$WORK/clamscan.args" 2>/dev/null; then
+            pass "a normal scan still quarantines with --move"
+        else fail "a normal scan still quarantines with --move"; cat "$WORK/clamscan.args" 2>/dev/null; fi
+    fi
+done
+
+if command -v jq > /dev/null 2>&1; then
+    printf 'Scanned files: 3\nInfected files: 1\n' > "$WORK/scan.log"
+    for dry in 1 0; do
+        rm -f "$WORK/status.json" "$WORK/alerted"
+        (
+            load_monitor
+            # shellcheck disable=SC2034  # read by save_scan_results
+            DRY_RUN=$dry STATUS_FILE="$WORK/status.json" SCAN_LOG="$WORK/scan.log" LOG_DIR="$WORK/none" \
+                ALERT_COMMAND="cat > $WORK/alerted"
+            save_scan_results "2026-01-01T00:00:00+00:00" quick > /dev/null 2>&1
+        )
+        if [ "$dry" -eq 1 ]; then
+            if [ ! -e "$WORK/status.json" ] && [ ! -e "$WORK/alerted" ]; then
+                pass "dry run writes no status.json and sends no alert"
+            else fail "dry run writes no status.json and sends no alert"; fi
+        else
+            if [ -s "$WORK/status.json" ] && [ -s "$WORK/alerted" ]; then
+                pass "a normal scan writes status.json and sends the alert"
+            else fail "a normal scan writes status.json and sends the alert"; fi
+        fi
+    done
+else
+    echo "skip - dry-run status.json test needs jq"
+fi
+
+# --- installer: supported systems and unattended-upgrades origins -------------
+check_os() { # os ver -> exit status of assert_supported_os
+    # shellcheck source=/dev/null disable=SC2034  # OS and VER are read by assert_supported_os
+    ( . "$ROOT/security-manager.sh"; set +e; OS="$1"; VER="$2"; show_status() { :; }; assert_supported_os )
+}
+for case_ in "ubuntu 24.04 0" "ubuntu 26.04 0" "debian 13 0" "amzn 2023 0" "amzn 2 1" "fedora 44 1" "rhel 9 1"; do
+    # shellcheck disable=SC2086
+    set -- $case_
+    check_os "$1" "$2" > /dev/null 2>&1; rc=$?
+    if [ "$rc" -eq "$3" ]; then pass "installer: $1 $2 is $([ "$3" -eq 0 ] && echo accepted || echo refused)"
+    else fail "installer: $1 $2 expected status $3, got $rc"; fi
+done
+
+# shellcheck source=/dev/null
+deb=$( . "$ROOT/security-manager.sh"; set +e; OS=debian; unattended_origins )
+# shellcheck source=/dev/null disable=SC2034  # OS is read by unattended_origins
+ubu=$( . "$ROOT/security-manager.sh"; set +e; OS=ubuntu; unattended_origins )
+if echo "$deb" | grep -q 'label=Debian-Security' && ! echo "$deb" | grep -q 'distro_id'; then
+    pass "debian: unattended-upgrades uses the Debian-Security origin"
+else fail "debian: unattended-upgrades uses the Debian-Security origin"; echo "$deb"; fi
+if echo "$ubu" | grep -q '"${distro_id}:${distro_codename}-security"'; then
+    pass "ubuntu: unattended-upgrades uses the Ubuntu security origin"
+else fail "ubuntu: unattended-upgrades uses the Ubuntu security origin"; echo "$ubu"; fi
+
 [ "$FAILED" -eq 0 ] && echo "ALL PASSED" || { echo "$FAILED test(s) failed"; exit 1; }

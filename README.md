@@ -37,6 +37,27 @@ This project installs one scan timer and one health timer, and gives you a singl
 
 The trade-off: each host is on its own. There is no console, no fleet-wide report and no real-time protection, only scheduled on-demand scans.
 
+### When to use this, and when not to
+
+| Use it when | Look elsewhere when |
+|---|---|
+| You run a handful of Ubuntu, Debian or Amazon Linux 2023 servers and want scheduled malware scans, patching and a status page without an agent or an account | You run a fleet and need one console, fleet-wide reports or real-time protection: this tool has none of them, each host is on its own |
+| You can accept that a root-run timer upgrades packages and moves flagged files | Unattended upgrades or file moves are not acceptable on the host (database servers, regulated builds): use `--dry-run` to look first, or do not install it |
+| The host has 2 GB of RAM or more | The host has 1 GB: `clamscan` loads the whole signature database each scan |
+
+### Try a scan before installing anything
+
+`scan --dry-run` reports only: it counts pending updates without applying them, leaves
+infected files where they are, sends no alert and does not write `status.json`. It needs
+ClamAV and `jq`, not the installer.
+
+```bash
+sudo apt-get install -y clamav jq          # Amazon Linux 2023: sudo dnf install -y clamav clamav-update jq
+sudo freshclam                             # the signatures (the scan also refreshes them)
+git clone https://github.com/CaputoDavide93/EC2-Linux-Security-Monitor.git && cd EC2-Linux-Security-Monitor
+sudo bash security-monitor.sh scan quick --dry-run
+```
+
 ### Install in 3 steps
 
 You need a systemd server running Ubuntu, Debian or Amazon Linux 2023, with `sudo` and outbound internet access.
@@ -73,9 +94,10 @@ The [setup guide](docs/setup.md) covers each step, alerts and removal. Read both
 
 | System | Status |
 |---|---|
-| Ubuntu 24.04 (apt) | Scan, EICAR detection, quarantine, `status.json` and the dashboard exercised in a container for this release. The installer and systemd timers were not run there |
-| Other Ubuntu and Debian releases (apt) | Supported by the installer. Not re-tested in this release |
-| Amazon Linux 2023 (dnf) | Supported by the installer. Not re-tested in this release, unverified |
+| Ubuntu 24.04 and 26.04 LTS (apt) | Every package the installer asks for exists in the release's repositories, and `clamav-freshclam` ships the `clamav-freshclam` unit it restarts. The scan (including `--dry-run`), EICAR detection, quarantine, `status.json` and the dashboard were exercised in containers. The installer and systemd timers were not run there |
+| Debian (apt) | Supported by the installer, with its own unattended-upgrades origin. Not re-tested |
+| Amazon Linux 2023 (dnf) | Packages `clamav`, `clamd`, `clamav-update`, `dnf-automatic`, `jq` and `curl` exist in the AL2023 repository, `freshclam` downloads signatures there, and `dnf-automatic.timer` and `clamd@.service` are shipped. The installer itself was not run on AL2023 |
+| Amazon Linux 2 | Refused by the installer: it uses `yum` and is end of life |
 | Real EC2 instances | Unverified in this release |
 | RHEL, CentOS, Fedora | Recognised by the scan and dashboard code, refused by the installer, untested |
 
@@ -109,7 +131,7 @@ Both read the same config file, so a schedule or path is stated in exactly one p
 | Internet access | To download ClamAV packages and virus definitions |
 | Memory | Plan for at least 2 GB of RAM. `clamscan` loads the whole signature database into memory on every scan, which is more than a 1 GB instance has free. On a small host use `quick` scans and add swap |
 
-`install` refuses anything other than Ubuntu, Debian and Amazon Linux with `Unsupported operating system`.
+`install` refuses anything other than Ubuntu, Debian and Amazon Linux 2023 with `Unsupported operating system` (Amazon Linux 2 gets `Unsupported Amazon Linux version`).
 
 ### Install
 
@@ -122,7 +144,8 @@ sudo ./security-manager.sh install
 
 The installer runs nine steps: package lists, ClamAV + `jq` + `curl` + auto-update tooling,
 ClamAV configuration, unattended updates, the config file, logrotate, both scripts into
-`/usr/local/bin`, the systemd timers, and the shell shortcuts.
+`/usr/local/bin`, the systemd timers, and the shell shortcuts. Add `--dry-run` to any
+`security-monitor scan` to look without changing anything.
 
 Then reload your shell to pick up the shortcuts, run a first scan and view the dashboard:
 
@@ -214,11 +237,15 @@ safer for hosts where an application might depend on a flagged file.
 ### security-monitor
 
 ```text
-Usage: security-monitor [scan [quick|full]|status|version]
+Usage: security-monitor [scan [quick|full] [--dry-run]|status|version]
 
-  scan [quick|full]   Run a security scan (default: quick, needs root)
-  status              Show the status dashboard (default, no root needed)
-  version             Print version
+Commands:
+  scan [quick|full]  - Run security scan (default: quick, needs root)
+                       --dry-run: report only. Counts pending updates without
+                       applying them, leaves infected files in place, sends no
+                       alert and does not touch status.json
+  status             - Show dashboard (default)
+  version            - Print version
 ```
 
 | Mode | Paths | Extra limits | Typical duration |
@@ -314,7 +341,7 @@ EC2-Linux-Security-Monitor/
 │   ├── dependabot.yml        # 🔄 monthly GitHub Actions updates
 │   └── workflows/lint.yml    # 🧪 shellcheck, bash -n, tests, diagram check, OnCalendar validation
 ├── tests/
-│   └── test-monitor.sh       # 🧪 plain-bash tests: scan excludes, update status
+│   └── test-monitor.sh       # 🧪 plain-bash tests: excludes, update status, --dry-run, installer checks
 ├── docs/
 │   ├── assets/               # 🗺️ diagrams, screenshots, brand icon, social preview
 │   ├── README.md             # 📚 docs index
@@ -341,8 +368,8 @@ EC2-Linux-Security-Monitor/
 
 ## 🧪 Testing
 
-`tests/test-monitor.sh` is a plain-bash test of the scan excludes and the update-status
-reporting; it needs no root and no ClamAV. CI ([lint.yml](.github/workflows/lint.yml)) lints
+`tests/test-monitor.sh` is a plain-bash test of the scan excludes, the update-status
+reporting, `--dry-run` and the installer's OS check; it needs no root and no ClamAV. CI ([lint.yml](.github/workflows/lint.yml)) lints
 both scripts and the test, checks syntax, runs the test, checks the diagrams are current, and
 validates the config and timer schedules on every push to `main` and every pull request.
 Nothing automated installs the scripts on a real host. Run the same checks locally:
